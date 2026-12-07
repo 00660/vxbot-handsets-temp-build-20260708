@@ -602,6 +602,10 @@ public final class HidBleClient {
     }
 
     private static String write(byte[] value) throws Exception {
+        return write(value, true);
+    }
+
+    private static String write(byte[] value, boolean retryAfterBond) throws Exception {
         synchronized (WRITE_LOCK) {
             BluetoothGatt activeGatt = ensureConnected();
             BluetoothGattCharacteristic characteristic;
@@ -637,8 +641,8 @@ public final class HidBleClient {
                 completedStatus = writeStatus;
             }
             if (completedStatus != BluetoothGatt.GATT_SUCCESS) {
-                if ((completedStatus == 5 || completedStatus == 15) && awaitBond(activeGatt))
-                    return write(value);
+                if (retryAfterBond && (completedStatus == 5 || completedStatus == 15) && awaitBond(activeGatt))
+                    return write(value, false);
                 throw new IOException("BLE HID GATT write failed, status=" + completedStatus);
             }
             return "BLE HID sent";

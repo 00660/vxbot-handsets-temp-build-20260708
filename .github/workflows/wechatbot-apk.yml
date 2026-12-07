@@ -51,7 +51,7 @@ jobs:
           gradle-version: "8.9"
 
       - name: Test and build debug APK
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
+        run: gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
 
       - name: Prepare release files
         shell: bash
@@ -90,6 +90,7 @@ jobs:
         with:
           name: hs-wechatbot-debug-apk
           path: |
+            app/build/outputs/apk/androidTest/debug/*.apk
             release/hs-wechatbot-latest.apk
             release/BUILD_INFO.txt
       - name: Upload test reports
