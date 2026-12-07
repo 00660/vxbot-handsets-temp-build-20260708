@@ -31,6 +31,7 @@ import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import static org.junit.Assert.*;
@@ -78,6 +79,7 @@ public class PhoneVerificationTest {
         AtomicInteger mouseEvents = new AtomicInteger();
         try (ActivityScenario<GoutouJunshiActivity> scenario = ActivityScenario.launch(GoutouJunshiActivity.class)) {
             scenario.onActivity(activity -> {
+                activity.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 LinearLayout root = new LinearLayout(activity) {
                     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
                         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) mouseEvents.incrementAndGet();
@@ -122,11 +124,14 @@ public class PhoneVerificationTest {
         AtomicReference<Button> target = new AtomicReference<>();
         AtomicInteger clicks = new AtomicInteger();
         AtomicInteger keys = new AtomicInteger();
+        AtomicInteger touchEvents = new AtomicInteger();
+        AtomicBoolean focused = new AtomicBoolean();
         try (ActivityScenario<GoutouJunshiActivity> scenario = ActivityScenario.launch(GoutouJunshiActivity.class)) {
             scenario.onActivity(activity -> {
+                activity.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 Button button = new Button(activity); button.setText("HS 服务输入验证");
                 button.setOnClickListener(view -> clicks.incrementAndGet());
-                button.setFocusableInTouchMode(true);
+                button.setOnTouchListener((view, event) -> { touchEvents.incrementAndGet(); return false; });
                 button.setOnKeyListener((view, code, event) -> {
                     if (code == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN) keys.incrementAndGet();
                     return true;
@@ -134,13 +139,14 @@ public class PhoneVerificationTest {
                 activity.setContentView(button); target.set(button);
             });
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            await(() -> { scenario.onActivity(activity -> focused.set(activity.hasWindowFocus())); return focused.get(); }, "本机测试窗口没有焦点");
             int[] point = center(scenario, target.get());
             HsClient hs = new HsClient(BotConfig.load(context).hsPort);
             hs.tap(point[0], point[1]);
-            await(() -> clicks.get() == 1, "关闭蓝牙后 HS 点击未到达本机界面");
+            await(() -> clicks.get() == 1, "HS 点击未确认，触摸事件数=" + touchEvents.get() + "，点击数=" + clicks.get());
             hs.down(point[0], point[1]); SystemClock.sleep(80); hs.up(point[0], point[1]);
             await(() -> clicks.get() == 2, "HS 按下和释放未到达本机界面");
-            scenario.onActivity(activity -> target.get().requestFocus());
+            scenario.onActivity(activity -> { target.get().setFocusableInTouchMode(true); target.get().requestFocus(); });
             hs.keyCode(KeyEvent.KEYCODE_ENTER);
             await(() -> keys.get() == 1, "HS 键盘事件未到达本机界面");
         }

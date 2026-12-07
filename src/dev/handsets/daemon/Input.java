@@ -3,6 +3,7 @@ package dev.handsets.daemon;
 import android.app.UiAutomation;
 import android.os.SystemClock;
 import android.view.InputDevice;
+import android.view.InputEvent;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -161,7 +162,7 @@ final class Input {
                     src.getScanCode(),
                     src.getFlags() | KeyEvent.FLAG_FROM_SYSTEM,
                     InputDevice.SOURCE_KEYBOARD);
-            ua.injectInputEvent(ke, true);
+            inject(ke);
         }
     }
 
@@ -194,7 +195,7 @@ final class Input {
                 /* source */       InputDevice.SOURCE_TOUCHSCREEN,
                 /* flags */        0);
         try {
-            ua.injectInputEvent(ev, true);
+            inject(ev);
         } finally {
             ev.recycle();
         }
@@ -205,7 +206,12 @@ final class Input {
                 downTime, eventTime, action, code, 0, 0,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
                 KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD);
-        ua.injectInputEvent(ev, true);
+        inject(ev);
+    }
+
+    private void inject(InputEvent event) {
+        if (!ua.injectInputEvent(event, true))
+            throw new IllegalStateException("UiAutomation rejected input event");
     }
 
     private static void sleepUntil(long uptimeMs) {
