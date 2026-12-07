@@ -77,16 +77,10 @@ public final class ChatClient {
         if (route.kind == MessageRouter.Kind.TEXT && config.enableGoutouJunshi
                 && !shouldAutoWebSearch(userText)) {
             try {
-                String reply = new GoutouJunshiClient().requestReply(context, config, message, history,
-                        toolContext, screen);
-                if ("__GOUTOU_NO_REPLY__".equals(reply)) return reply;
-                if (reply != null && !reply.trim().isEmpty()) {
-                    BotLog.i(context, "goutou.reply.selected", "已返回军师排序第一候选，进入机器人发送流程");
-                    return reply.trim();
-                }
-                if (GoutouJunshiClient.isExplicitBoundary(message.text)) return "";
+                return new GoutouJunshiClient().requestReply(context, config, message, history, toolContext, screen);
             } catch (Exception e) {
-                BotLog.w(context, "goutou.fallback", "军师自动分析失败，回落普通聊天回复: " + e.getMessage());
+                BotLog.e(context, "goutou.analysis.fail", "军师分析失败，本轮停止回复: " + e.getMessage());
+                throw e;
             }
         }
         if (config.chatEndpoint == null || config.chatEndpoint.trim().isEmpty()) {

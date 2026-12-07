@@ -260,52 +260,39 @@ public final class GoutouJunshiStore {
 
     public static String report(JSONObject analysis) {
         if (analysis == null || analysis.length() == 0) return "当前还没有狗头军师分析记录。";
-        StringBuilder out = new StringBuilder("狗头军师自动分析");
+        if ("failed".equals(analysis.optString("status")))
+            return "本次分析失败，未生成回复。\n" + analysis.optString("error");
+        StringBuilder out = new StringBuilder();
         append(out, "策略", analysis.optString("strategy"));
-        append(out, "可能意图", analysis.optString("intent"));
-        append(out, "判断把握", analysis.isNull("confidence") ? "未提供" : String.format(Locale.ROOT, "%.0f%%", analysis.optDouble("confidence") * 100));
-        append(out, "风险", analysis.optString("danger"));
-        append(out, "风险等级", analysis.has("danger_level") ? String.valueOf(analysis.optInt("danger_level")) + "/6" : "未提供");
-        append(out, "字面提问", analysis.isNull("literal_question") ? "未知" : String.valueOf(analysis.optBoolean("literal_question")));
-        append(out, "对方当前需要", analysis.optString("she_needs"));
-        append(out, "紧张是否缓解", analysis.isNull("tension_resolved") ? "未知" : String.valueOf(analysis.optBoolean("tension_resolved")));
-        append(out, "现在是否回复", analysis.optString("reply_now"));
         append(out, "建议动作", analysis.optString("best_action"));
         append(out, "已知事实", join(analysis.optJSONArray("facts")));
-        append(out, "合理推测", join(analysis.optJSONArray("hypotheses")));
         append(out, "仍未知", join(analysis.optJSONArray("unknowns")));
-        append(out, "照顾自己的感受", analysis.optString("support"));
-        append(out, "下一步", analysis.optString("next_step"));
-        append(out, "停止条件", analysis.optString("stop_condition"));
-        append(out, "详细分析", analysis.optString("detail"));
+        append(out, "分析依据", analysis.optString("detail"));
+        if (!analysis.optBoolean("reply_now", true)) out.append("\n本轮无需回复。");
         JSONArray candidates = analysis.optJSONArray("candidates");
         if (candidates != null && candidates.length() > 0) {
-            out.append("\n候选回复（已自动排序）：");
+            out.append("\n候选回复（按优先顺序）：");
             for (int i = 0; i < candidates.length(); i++) {
                 JSONObject row = candidates.optJSONObject(i);
-                if (row != null) out.append("\n").append(i + 1).append(". ").append(row.optString("text"))
-                        .append("\n   相对匹配度：").append(row.optInt("score")).append("（不是成功率）")
-                        .append("\n   排序理由：").append(row.optString("ranking_reason"))
-                        .append("\n   候选理由：").append(row.optString("reason"))
-                        .append("\n   可能代价：").append(row.optString("tradeoff"));
+                if (row != null) out.append("\n\n").append(i + 1).append(". ").append(row.optString("text"))
+                        .append("\n理由：").append(row.optString("reason"))
+                        .append("\n取舍：").append(row.optString("tradeoff"));
             }
         }
         append(out, "自动采用", analysis.optString("selected"));
-        return out.toString();
+        return out.toString().trim();
     }
 
     public static String latestSummary(Context context) {
         List<JSONObject> rows = recentAnalyses(context);
-        if (rows.isEmpty()) return "狗头军师操作流\n等待普通聊天消息\n联系人资料可选；未配置联系人也会进入自动策略。";
+        if (rows.isEmpty()) return "狗头军师\n等待聊天消息，自动复用现有聊天配置。";
         JSONObject row = rows.get(0);
+        if ("failed".equals(row.optString("status"))) return "狗头军师\n" + report(row);
         StringBuilder out = new StringBuilder("狗头军师 · 自动操作流\n");
         String session = row.optString("session");
         String sender = row.optString("sender");
         if (!session.isEmpty() || !sender.isEmpty()) out.append(session).append(" · ").append(sender).append('\n');
         out.append("策略选择：").append(row.optString("strategy", "等待分析"));
-        if (!row.isNull("confidence") && row.has("confidence")) {
-            out.append("（把握 ").append(Math.round(row.optDouble("confidence") * 100)).append("%）");
-        }
         appendSummary(out, "建议动作", row.optString("best_action"));
         appendSummary(out, "对方意图", row.optString("intent"));
         boolean replyNow = row.optBoolean("reply_now", true);
@@ -315,7 +302,7 @@ public final class GoutouJunshiStore {
         } else if (candidates == null || candidates.length() == 0) {
             out.append("\n流程结果：策略分析已保存，候选或排序尚未完成");
         } else {
-            out.append("\n流程：策略判断 → 生成候选 → 排序 → 自动采用");
+            out.append("\n流程：分析并选择回复 → 自动采用");
             String selected = row.optString("selected");
             for (int i = 0; i < candidates.length(); i++) {
                 JSONObject candidate = candidates.optJSONObject(i);

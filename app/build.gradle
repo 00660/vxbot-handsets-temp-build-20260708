@@ -19,8 +19,8 @@ android {
         applicationId "com.vxbot.wechatbot"
         minSdk 26
         targetSdk 35
-        versionCode 271
-        versionName "0.1.271-scan-perm"
+        versionCode 272
+        versionName "0.1.272-internal-input"
         multiDexKeepProguard file("multidex-keep.pro")
         externalNativeBuild {
             cmake {
@@ -31,6 +31,10 @@ android {
         ndk {
             abiFilters "arm64-v8a"
         }
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     testOptions {
@@ -65,6 +69,7 @@ android {
 }
 
 dependencies {
+    testImplementation "com.squareup.okhttp3:mockwebserver:4.12.0"
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.robolectric:robolectric:4.14.1"
     implementation platform("org.jetbrains.kotlin:kotlin-bom:1.8.22")
