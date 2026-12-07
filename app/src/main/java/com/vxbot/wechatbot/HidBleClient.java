@@ -35,6 +35,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class HidBleClient {
     private static final String TAG = "HsHidBle";
@@ -56,6 +57,9 @@ public final class HidBleClient {
     private static final Object STATE_LOCK = new Object();
     private static final Object WRITE_LOCK = new Object();
     private static Context appContext;
+    private static volatile boolean enabled;
+    private static final AtomicBoolean asyncConnecting = new AtomicBoolean();
+    private static final Object DISCOVERY_LOCK = new Object();
     private static BluetoothGatt gatt;
     private static BluetoothGattCharacteristic commandCharacteristic;
     private static CountDownLatch connectionLatch;
@@ -79,7 +83,7 @@ public final class HidBleClient {
     private static final BroadcastReceiver PAIR_RECEIVER = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
-            if (action == null) return;
+            if (action == null || !enabled) return;
             BluetoothDevice device;
             if (Build.VERSION.SDK_INT >= 33) {
                 device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class);
@@ -121,7 +125,26 @@ public final class HidBleClient {
 
     public static void initialize(Context context) {
         appContext = context.getApplicationContext();
-        registerPairReceiver(appContext);
+    }
+
+    public static boolean isEnabled() { return enabled; }
+
+    public static synchronized void setEnabled(boolean value) {
+        enabled = value;
+        if (value) {
+            if (appContext != null) registerPairReceiver(appContext);
+        } else {
+            disconnect();
+            if (pairReceiver != null && receiverContext != null) {
+                receiverContext.unregisterReceiver(pairReceiver);
+                pairReceiver = null;
+                receiverContext = null;
+            }
+        }
+    }
+
+    private static void requireEnabled() throws IOException {
+        if (!enabled) throw new IOException("蓝牙输入开关已关闭");
     }
 
     private static synchronized void registerPairReceiver(Context context) {
@@ -211,6 +234,7 @@ public final class HidBleClient {
      * auto-selected. Returns null if none seen within timeoutMs.
      */
     public static BluetoothDevice scanForRobot(final long timeoutMs) throws Exception {
+        requireEnabled();
         Context context = appContext;
         if (context == null) throw new IOException("BLE HID client is not initialized");
         if (Build.VERSION.SDK_INT >= 31 && context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN)
@@ -254,6 +278,7 @@ public final class HidBleClient {
             try { scanner.stopScan(cb); } catch (RuntimeException ignored) {}
         }
 
+        requireEnabled();
         ScanResult result = best.get();
         if (result == null) return null;
         BluetoothDevice device = result.getDevice();
@@ -357,12 +382,15 @@ public final class HidBleClient {
     }
 
     public static void connectAsync() {
+        if (!enabled || !asyncConnecting.compareAndSet(false, true)) return;
         Thread thread = new Thread(() -> {
             try {
                 ensureConnected();
-                Log.i(TAG, "Connected to " + DEVICE_ADDRESS);
+                Log.i(TAG, "Connected to " + currentAddress());
             } catch (Exception e) {
                 Log.w(TAG, "BLE HID unavailable: " + e.getMessage());
+            } finally {
+                asyncConnecting.set(false);
             }
         }, "hs-hid-ble-connect");
         thread.setDaemon(true);
@@ -390,6 +418,7 @@ public final class HidBleClient {
             ready = connectionLatch;
             connectionLatch = null;
             pendingWrite = writeLatch;
+            writeStatus = BluetoothGatt.GATT_FAILURE;
             writeLatch = null;
             waitingForWrite = null;
         }
@@ -578,6 +607,8 @@ public final class HidBleClient {
             BluetoothGattCharacteristic characteristic;
             CountDownLatch completion = new CountDownLatch(1);
             synchronized (STATE_LOCK) {
+                requireEnabled();
+                if (gatt != activeGatt) throw new IOException("BLE connection closed");
                 characteristic = commandCharacteristic;
                 writeLatch = completion;
                 waitingForWrite = CONTROL_COMMAND;
@@ -624,6 +655,7 @@ public final class HidBleClient {
     }
 
     private static BluetoothGatt ensureConnected() throws Exception {
+        requireEnabled();
         Context context = appContext;
         if (context == null)
             throw new IOException("BLE HID client is not initialized");
@@ -631,8 +663,13 @@ public final class HidBleClient {
                 != PackageManager.PERMISSION_GRANTED)
             throw new SecurityException("Bluetooth permission is required");
 
+        synchronized (DISCOVERY_LOCK) {
+            requireEnabled();
+            if (discoveredDevice == null) discoveredDevice = resolveRobot(15000);
+        }
         CountDownLatch latch;
         synchronized (STATE_LOCK) {
+            requireEnabled();
             if (gatt != null && commandCharacteristic != null && !connecting)
                 return gatt;
             if (connecting && connectionLatch != null) {
@@ -652,7 +689,7 @@ public final class HidBleClient {
                 if (device == null) {
                     connecting = false;
                     connectionLatch = null;
-                    throw new IOException("未找到机器人设备，请先在触控页点连接（自动扫描）");
+                    throw new IOException("未找到蓝牙输入服务设备");
                 }
                 latch = new CountDownLatch(1);
                 connectionLatch = latch;
@@ -674,8 +711,8 @@ public final class HidBleClient {
                 }
             }
             if (timedOut != null)
-                failConnection(timedOut, "Timed out connecting to " + DEVICE_ADDRESS);
-            throw new IOException("Timed out connecting to " + DEVICE_ADDRESS);
+                failConnection(timedOut, "Timed out connecting to " + currentAddress());
+            throw new IOException("Timed out connecting to " + currentAddress());
         }
         synchronized (STATE_LOCK) {
             if (gatt == null || commandCharacteristic == null || connecting)
@@ -687,6 +724,9 @@ public final class HidBleClient {
     private static final BluetoothGattCallback callback = new BluetoothGattCallback() {
         @Override
         public void onConnectionStateChange(BluetoothGatt source, int status, int newState) {
+            synchronized (STATE_LOCK) {
+                if (gatt != source || !enabled) return;
+            }
             if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
                 if (!source.discoverServices())
                     failConnection(source, "GATT service discovery could not start");
@@ -762,7 +802,7 @@ public final class HidBleClient {
                 autoConfirmBond = true;
                 startLeBond(device);
             }
-            for (int i = 0; i < 60; i++) {
+            for (int i = 0; enabled && i < 60; i++) {
                 int state = device.getBondState();
                 if (state == BluetoothDevice.BOND_BONDED)
                     return true;
@@ -787,6 +827,7 @@ public final class HidBleClient {
             ready = connectionLatch;
             connectionLatch = null;
             pendingWrite = writeLatch;
+            writeStatus = BluetoothGatt.GATT_FAILURE;
             writeLatch = null;
             waitingForWrite = null;
         }

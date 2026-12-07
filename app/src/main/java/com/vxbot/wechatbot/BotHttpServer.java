@@ -3,8 +3,6 @@ package com.vxbot.wechatbot;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
-import android.graphics.Point;
-import android.view.WindowManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -180,27 +178,6 @@ final class BotHttpServer {
                 }
             }
             String route = new URI(path).getPath();
-            if ("GET".equals(method) && route.startsWith("/touchpad/")) {
-                String[] parts = route.split("/");
-                if (parts.length == 3 && authToken.equals(parts[2])) {
-                    writeBytes(client, 200, "text/html; charset=utf-8", LanTouchpadPanel.html(authToken).getBytes(StandardCharsets.UTF_8));
-                    return;
-                }
-                if (parts.length == 4 && authToken.equals(parts[2]) && "info".equals(parts[3])) {
-                    Point size = displaySize();
-                    writeJson(client, 200, new JSONObject().put("success", true).put("width", size.x).put("height", size.y));
-                    return;
-                }
-                if (parts.length == 4 && authToken.equals(parts[2]) && "screen.jpg".equals(parts[3])) {
-                    byte[] screenshot = new HsClient(BotConfig.load(context).hsPort).screenshotJpeg();
-                    if (screenshot.length < 4 || screenshot[0] != (byte) 0xff || screenshot[1] != (byte) 0xd8) {
-                        writeJson(client, 503, jsonError("screen_capture_failed"));
-                    } else {
-                        writeBytes(client, 200, "image/jpeg", screenshot);
-                    }
-                    return;
-                }
-            }
             if ("GET".equals(method) && "/vxbot/v1/health".equals(route)) {
                 writeJson(client, 200, healthJson());
                 return;
@@ -400,13 +377,6 @@ final class BotHttpServer {
         output.write(headers.getBytes(StandardCharsets.US_ASCII));
         output.write(payload);
         output.flush();
-    }
-
-    private Point displaySize() {
-        WindowManager manager = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
-        Point size = new Point(1080, 2400);
-        if (manager != null) manager.getDefaultDisplay().getRealSize(size);
-        return size;
     }
 
     private void registerWithPanel() {

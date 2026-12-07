@@ -3,6 +3,7 @@ package com.vxbot.wechatbot;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -75,27 +76,29 @@ public final class HsClient {
     }
 
     public String tap(int x, int y) throws Exception {
-        return HidBleClient.tap(x, y);
+        return HidBleClient.isEnabled() ? HidBleClient.tap(x, y) : inputCommand("tap x=" + x + " y=" + y);
     }
 
     public String swipe(int x1, int y1, int x2, int y2, int durationMs) throws Exception {
-        return HidBleClient.swipe(x1, y1, x2, y2, durationMs);
+        return HidBleClient.isEnabled() ? HidBleClient.swipe(x1, y1, x2, y2, durationMs)
+                : inputCommand("swipe x1=" + x1 + " y1=" + y1 + " x2=" + x2 + " y2=" + y2 + " dur=" + durationMs);
     }
 
     public String down(int x, int y) throws Exception {
-        return HidBleClient.down(x, y);
+        return HidBleClient.isEnabled() ? HidBleClient.down(x, y) : inputCommand("down x=" + x + " y=" + y);
     }
 
     public String up(int x, int y) throws Exception {
-        return HidBleClient.up();
+        return HidBleClient.isEnabled() ? HidBleClient.up() : inputCommand("up x=" + x + " y=" + y);
     }
 
     public String key(String name) throws Exception {
-        return HidBleClient.key(name);
+        if (name == null || !name.matches("[A-Za-z0-9_]+")) throw new IllegalArgumentException("Invalid key name");
+        return HidBleClient.isEnabled() ? HidBleClient.key(name) : inputCommand("key " + name);
     }
 
     public String keyCode(int code) throws Exception {
-        return HidBleClient.keyCode(code);
+        return HidBleClient.isEnabled() ? HidBleClient.keyCode(code) : inputCommand("key code=" + code);
     }
 
     public String keyChord(int modifiers, int code) throws Exception {
@@ -120,6 +123,12 @@ public final class HsClient {
 
     public String mouseScroll(int amount) throws Exception {
         return HidBleClient.mouseScroll(amount);
+    }
+
+    private String inputCommand(String value) throws Exception {
+        String result = command(value);
+        if (!"ok".equals(result)) throw new IOException("HS input failed: " + result);
+        return result;
     }
 
     public String clipSet(String text) throws Exception {

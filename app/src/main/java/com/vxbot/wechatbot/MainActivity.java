@@ -208,20 +208,25 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        connectHidDevice();
         fullScreenPanelAlpha = clampFloat(BotConfig.prefs(this).getFloat("fullScreenPanelAlpha", fullScreenPanelAlpha), 0.15f, 0.95f);
         buildUi();
         loadConfigIntoUi();
+        connectHidDevice();
         selectTab(0);
         requestPostNotificationIfNeeded();
         KeepAliveScheduler.startBotService(this, "activity-launch");
     }
 
     private void connectHidDevice() {
-        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT}, 6412);
-            return;
+        if (!BotConfig.load(this).useBleHidForTextInput) return;
+        String[] required = Build.VERSION.SDK_INT >= 31
+                ? new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN}
+                : new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
+        for (String permission : required) {
+            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(required, 6412);
+                return;
+            }
         }
         HidBleClient.connectAsync();
     }
@@ -229,9 +234,15 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == 6412 && grantResults.length > 0 &&
-                grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            HidBleClient.connectAsync();
+        if (requestCode != 6412) return;
+        boolean granted = grantResults.length == permissions.length && grantResults.length > 0;
+        for (int result : grantResults) granted &= result == PackageManager.PERMISSION_GRANTED;
+        if (granted) {
+            connectHidDevice();
+        } else {
+            BotConfig.prefs(this).edit().putBoolean("useBleHidForTextInput", false).apply();
+            useBleHidForTextInput.setChecked(false);
+            toast("蓝牙输入需要权限，开关已关闭");
         }
     }
 
@@ -354,22 +365,6 @@ public final class MainActivity extends Activity {
                 actionButton(R.drawable.ic_ui_file_key, "Shizuku 授权", 0xFF845EC2,
                         v -> toast(ShizukuBridge.requestPermission())),
                 actionButton(R.drawable.ic_ui_hand, "辅助功能", 0xFFFF8A00, v -> openAccessibilitySettings())));
-
-        LinearLayout touchpadCard = card("第二设备蓝牙触控板");
-        statusPage.addView(touchpadCard, cardLayoutParams());
-        TextView touchpadAddress = text(LanTouchpadPanel.urlFor(this), 12, INK, Typeface.NORMAL);
-        touchpadAddress.setTextIsSelectable(true);
-        touchpadAddress.setPadding(0, 0, 0, dp(8));
-        touchpadCard.addView(touchpadAddress);
-        touchpadCard.addView(text("这是只读画面地址。第二台设备安装同版 APK 后，从桌面打开“HS 蓝牙触控板”并粘贴此地址；触控指令通过 BLE GATT 直连 CH591D，再由 HID 控制本机。首次连接需要完成蓝牙配对；HTTP 只传屏幕画面。", 12, MUTED, Typeface.NORMAL));
-        touchpadCard.addView(buttonRow(button("刷新地址", v -> touchpadAddress.setText(LanTouchpadPanel.urlFor(this))),
-                button("复制地址", v -> {
-                    String address = LanTouchpadPanel.urlFor(this);
-                    touchpadAddress.setText(address);
-                    ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("HS 虚拟触控板", address));
-                    toast("已复制局域网触控板地址");
-                })));
 
         LinearLayout basicPage = page(content, "基础配置");
         botNames = edit(basicPage, "机器人名称/别名", "机器人", false);
@@ -521,8 +516,13 @@ public final class MainActivity extends Activity {
         mimoAudioTagControl = edit(mimoTtsConfigGroup, "MiMo 音频标签控制", BotConfig.DEFAULT_MIMO_AUDIO_TAG_CONTROL, false);
         featuresPage.addView(buttonRow(button("试听 TTS", v -> previewTts())));
         normalReplyAsVoice = switchRow(featuresPage, "普通聊天用语音回复");
-        useBleHidForTextInput = switchRow(featuresPage, "文字消息使用蓝牙 HID 输入和发送");
-        featuresPage.addView(text("开启后用 BLE HID 坐标触控点击输入框，再用 HID 键盘粘贴并按 Enter 发送；任一步失败就停止，不切回软件点击或输入。", 12, MUTED, Typeface.NORMAL));
+        useBleHidForTextInput = switchRow(featuresPage, "蓝牙键盘、鼠标与触控输入");
+        useBleHidForTextInput.setOnCheckedChangeListener((buttonView, enabled) -> {
+            if (loadingConfig) return;
+            BotConfig.prefs(this).edit().putBoolean("useBleHidForTextInput", enabled).apply();
+            if (enabled) connectHidDevice();
+        });
+        featuresPage.addView(text("开启后由机器人内部调用蓝牙输入服务；关闭后使用 HS 输入服务。蓝牙输入失败会停止本次操作。", 12, MUTED, Typeface.NORMAL));
         syncInputModeFromVoiceSwitch = switchRow(featuresPage, "语音开关批量同步输入态");
         enableNoRootKeepAwake = switchRow(featuresPage, "无 root 低亮防熄屏保活");
         enableLogOverlay = switchRow(featuresPage, "狗头军师操作悬浮窗");

@@ -7,6 +7,7 @@ on:
       - main
       - master
       - codex/share-search-demo
+      - refactor/internal-input-goutou
     paths:
       - "app/**"
       - "src/**"
@@ -49,8 +50,8 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build debug APK
-        run: gradle :app:assembleDebug --stacktrace
+      - name: Test and build debug APK
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
 
       - name: Prepare release files
         shell: bash
@@ -68,6 +69,7 @@ jobs:
           } > release/BUILD_INFO.txt
 
       - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/codex/share-search-demo'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,13 +86,21 @@ jobs:
           fi
 
       - name: Upload APK
-        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: hs-wechatbot-debug-apk
-          path: release/hs-wechatbot-latest.apk
+          path: |
+            release/hs-wechatbot-latest.apk
+            release/BUILD_INFO.txt
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/testDebugUnitTest
 
       - name: Publish APK to output branch
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/codex/share-search-demo'
         shell: bash
         run: |
           set -euo pipefail
