@@ -175,6 +175,14 @@ public final class MainActivity extends Activity {
     private Switch imageAfterAsVoice;
     private Switch normalReplyAsVoice;
     private Switch useBleHidForTextInput;
+    private TextView bleBoardStatus;
+    private final Runnable bleStatusUpdater = new Runnable() {
+        @Override public void run() {
+            if (bleBoardStatus == null) return;
+            bleBoardStatus.setText(HidBleClient.boardStatusLabel());
+            bleBoardStatus.postDelayed(this, 1000);
+        }
+    };
     private Switch syncInputModeFromVoiceSwitch;
     private Switch dropImageTaskOnError;
     private Switch fullScreenBackgroundSwitch;
@@ -252,11 +260,14 @@ public final class MainActivity extends Activity {
         }
         refreshLogs();
         refreshStatus();
+        bleBoardStatus.removeCallbacks(bleStatusUpdater);
+        bleBoardStatus.post(bleStatusUpdater);
     }
 
     @Override
     protected void onPause() {
         unregisterReceiver(logReceiver);
+        bleBoardStatus.removeCallbacks(bleStatusUpdater);
         super.onPause();
     }
 
@@ -509,13 +520,19 @@ public final class MainActivity extends Activity {
         mimoAudioTagControl = edit(mimoTtsConfigGroup, "MiMo 音频标签控制", BotConfig.DEFAULT_MIMO_AUDIO_TAG_CONTROL, false);
         featuresPage.addView(buttonRow(button("试听 TTS", v -> previewTts())));
         normalReplyAsVoice = switchRow(featuresPage, "普通聊天用语音回复");
-        useBleHidForTextInput = switchRow(featuresPage, "蓝牙键盘、鼠标与触控输入");
+        LinearLayout bleInputCard = card("蓝牙输入板卡");
+        featuresPage.addView(bleInputCard, cardLayoutParams());
+        useBleHidForTextInput = switchRow(bleInputCard, "蓝牙键盘、鼠标与触控输入");
+        bleBoardStatus = text(HidBleClient.boardStatusLabel(), 12, MUTED, Typeface.NORMAL);
+        bleBoardStatus.setTextIsSelectable(true);
+        bleBoardStatus.setPadding(0, dp(8), 0, dp(8));
+        bleInputCard.addView(bleBoardStatus);
         useBleHidForTextInput.setOnCheckedChangeListener((buttonView, enabled) -> {
             if (loadingConfig) return;
             BotConfig.prefs(this).edit().putBoolean("useBleHidForTextInput", enabled).apply();
             if (enabled) connectHidDevice();
         });
-        featuresPage.addView(text("开启后由机器人内部调用蓝牙输入服务；关闭后使用 HS 输入服务。蓝牙输入失败会停止本次操作。", 12, MUTED, Typeface.NORMAL));
+        bleInputCard.addView(text("开启后自动识别和配对板卡，内部调用蓝牙输入服务；关闭后使用 HS 输入服务。输入失败会停止本次操作。", 12, MUTED, Typeface.NORMAL));
         syncInputModeFromVoiceSwitch = switchRow(featuresPage, "语音开关批量同步输入态");
         enableNoRootKeepAwake = switchRow(featuresPage, "无 root 低亮防熄屏保活");
         enableLogOverlay = switchRow(featuresPage, "狗头军师操作悬浮窗");

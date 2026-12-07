@@ -12,6 +12,8 @@ import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanRecord;
+import android.os.ParcelUuid;
 import android.bluetooth.le.ScanSettings;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -39,12 +41,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class HidBleClient {
     private static final String TAG = "HsHidBle";
-    private static final String DEVICE_ADDRESS = "5C:53:10:5D:70:2D"; /* legacy fallback only */
     /* Robots are discovered by name; the chosen MAC is remembered in prefs. */
     private static final String PREFS = "hs_hid_ble";
     private static final String PREF_ADDRESS = "device_address";
     private static final String ROBOT_NAME_PREFIX = "HS BLE HID";
     private static volatile String chosenAddress = null;
+    private static volatile String boardName = "";
+    private static volatile String connectionStatus = "等待识别板卡";
     private static volatile BluetoothDevice discoveredDevice = null;
     private static final UUID CONTROL_SERVICE = UUID.fromString("0000fff4-0000-1000-8000-00805f9b34fb");
     private static final UUID CONTROL_COMMAND = UUID.fromString("0000fff5-0000-1000-8000-00805f9b34fb");
@@ -91,7 +94,7 @@ public final class HidBleClient {
                 device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
             }
             if (device == null || managedDevice == null ||
-                    !DEVICE_ADDRESS.equalsIgnoreCase(device.getAddress()))
+                    !managedDevice.getAddress().equalsIgnoreCase(device.getAddress()))
                 return;
             switch (action) {
                 case BluetoothDevice.ACTION_PAIRING_REQUEST:
@@ -134,6 +137,7 @@ public final class HidBleClient {
         if (value) {
             if (appContext != null) registerPairReceiver(appContext);
         } else {
+            connectionStatus = "已关闭";
             disconnect();
             if (pairReceiver != null && receiverContext != null) {
                 receiverContext.unregisterReceiver(pairReceiver);
@@ -190,7 +194,7 @@ public final class HidBleClient {
     public static String pairedStateLabel() {
         try {
             BluetoothDevice d = remoteDevice();
-            if (d == null) return "蓝牙不可用";
+            if (d == null) return "未识别板卡";
             switch (d.getBondState()) {
                 case BluetoothDevice.BOND_BONDED: return "已配对";
                 case BluetoothDevice.BOND_BONDING: return "正在配对…";
@@ -210,7 +214,7 @@ public final class HidBleClient {
         String addr = chosenAddress;
         if (addr == null && context != null)
             addr = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PREF_ADDRESS, null);
-        if (addr == null) addr = DEVICE_ADDRESS;
+        if (addr == null) return null;
         try {
             return adapter.getRemoteDevice(addr);
         } catch (IllegalArgumentException e) {
@@ -227,12 +231,25 @@ public final class HidBleClient {
         return addr;
     }
 
-    /**
-     * Scan for the HS robot by advertised name (prefix "HS BLE HID"), pick the
-     * strongest match, remember its MAC in prefs, and return the device. This
-     * replaces any hard-coded address: the device the operator actually has is
-     * auto-selected. Returns null if none seen within timeoutMs.
-     */
+    public static String boardStatusLabel() {
+        String address = currentAddress();
+        String name = boardName;
+        if (name.isEmpty() && appContext != null)
+            name = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("device_name", "");
+        String identity = address == null ? "尚未识别" : (name.isEmpty() ? "名称未提供" : name) + " · " + address;
+        return "板卡：" + identity + "\n配对：" + pairedStateLabel() + "\n连接：" + connectionStatus;
+    }
+
+    static boolean isInputBoard(ScanResult result) {
+        ScanRecord record = result.getScanRecord();
+        String name = record == null ? null : record.getDeviceName();
+        if (name == null) name = result.getDevice().getName();
+        return (name != null && name.startsWith(ROBOT_NAME_PREFIX))
+                || (record != null && record.getServiceUuids() != null
+                && record.getServiceUuids().contains(new ParcelUuid(CONTROL_SERVICE)));
+    }
+
+    /** Identify the advertised input board; a GATT service check follows before use. */
     public static BluetoothDevice scanForRobot(final long timeoutMs) throws Exception {
         requireEnabled();
         Context context = appContext;
@@ -246,12 +263,12 @@ public final class HidBleClient {
         BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
         if (scanner == null) throw new IOException("蓝牙扫描不可用");
 
+        connectionStatus = "正在识别板卡…";
         final AtomicReference<ScanResult> best = new AtomicReference<>();
         final CountDownLatch found = new CountDownLatch(1);
         final ScanCallback cb = new ScanCallback() {
             @Override public void onScanResult(int callbackType, ScanResult result) {
-                String name = result.getDevice().getName();
-                if (name != null && name.startsWith(ROBOT_NAME_PREFIX)) {
+                if (isInputBoard(result)) {
                     ScanResult cur = best.get();
                     if (cur == null || result.getRssi() > cur.getRssi()) {
                         best.set(result);
@@ -284,9 +301,11 @@ public final class HidBleClient {
         BluetoothDevice device = result.getDevice();
         chosenAddress = device.getAddress();
         discoveredDevice = device;
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(PREF_ADDRESS, chosenAddress).apply();
-        Log.i(TAG, "Discovered robot " + device.getName() + " @ " + chosenAddress + " rssi=" + result.getRssi());
+        ScanRecord record = result.getScanRecord();
+        String name = record == null ? null : record.getDeviceName();
+        boardName = name == null ? "" : name;
+        connectionStatus = "已发现板卡，正在验证输入服务…";
+        Log.i(TAG, "Discovered input board @ " + chosenAddress);
         return device;
     }
 
@@ -298,9 +317,7 @@ public final class HidBleClient {
         }
         BluetoothDevice found = scanForRobot(scanTimeoutMs);
         if (found != null) return found;
-        BluetoothDevice d = remoteDevice();
-        if (d == null) throw new IOException("找不到 HS 机器人（请确认机器人在广播）");
-        return d;
+        throw new IOException("未识别到蓝牙输入板卡；请确认板卡提供输入服务并可被扫描");
     }
 
     /**
@@ -385,9 +402,11 @@ public final class HidBleClient {
         if (!enabled || !asyncConnecting.compareAndSet(false, true)) return;
         Thread thread = new Thread(() -> {
             try {
-                ensureConnected();
+                connect();
+                connectionStatus = "输入服务已连接";
                 Log.i(TAG, "Connected to " + currentAddress());
             } catch (Exception e) {
+                connectionStatus = enabled ? e.getMessage() : "已关闭";
                 Log.w(TAG, "BLE HID unavailable: " + e.getMessage());
             } finally {
                 asyncConnecting.set(false);
@@ -698,6 +717,8 @@ public final class HidBleClient {
                 latch = new CountDownLatch(1);
                 connectionLatch = latch;
                 connecting = true;
+                connectionStatus = "正在连接板卡输入服务…";
+                managedDevice = device;
                 gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE);
                 if (gatt == null) {
                     connecting = false;
@@ -757,6 +778,10 @@ public final class HidBleClient {
                     return;
                 commandCharacteristic = characteristic;
                 connecting = false;
+                chosenAddress = source.getDevice().getAddress();
+                appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                        .putString(PREF_ADDRESS, chosenAddress).putString("device_name", boardName).apply();
+                connectionStatus = "输入服务已连接";
                 latch = connectionLatch;
                 connectionLatch = null;
             }
@@ -843,6 +868,7 @@ public final class HidBleClient {
             ready.countDown();
         if (pendingWrite != null)
             pendingWrite.countDown();
+        connectionStatus = enabled ? reason : "已关闭";
         Log.w(TAG, reason);
     }
 }

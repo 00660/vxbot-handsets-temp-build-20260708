@@ -91,7 +91,9 @@ public class PhoneVerificationTest {
                 root.setOrientation(LinearLayout.VERTICAL);
                 root.setBackgroundColor(0xffeeeeee);
                 root.setPadding(80, 100, 80, 100);
-                EditText input = new EditText(activity); input.setSingleLine(true); editor.set(input);
+                EditText input = new EditText(activity); input.setSingleLine(true);
+                input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+                editor.set(input);
                 root.addView(input, new LinearLayout.LayoutParams(-1, 180));
                 Button button = new Button(activity); button.setText("本机输入验证"); target.set(button);
                 button.setOnClickListener(view -> clicks.incrementAndGet());
@@ -112,9 +114,35 @@ public class PhoneVerificationTest {
             await(() -> "b".equalsIgnoreCase(text(scenario, editor.get())), "蓝牙组合键没有替换已选文字");
             hs.mouseMove(-80, -80); hs.mouseMove(80, 80); hs.mouseScroll(1); hs.mouseClick(1);
             await(() -> mouseEvents.get() > 0, "未观察到来自蓝牙鼠标的本机输入事件");
-            HidBleClient.setEnabled(false);
-            hs.tap(buttonCenter[0], buttonCenter[1]);
-            await(() -> clicks.get() == 2, "关闭蓝牙后 HS 服务未点击本机验证按钮");
+
+        }
+    }
+    @Test public void actualHsInputReachesOwnScreenWithBluetoothDisabled() throws Exception {
+        HidBleClient.setEnabled(false);
+        AtomicReference<Button> target = new AtomicReference<>();
+        AtomicInteger clicks = new AtomicInteger();
+        AtomicInteger keys = new AtomicInteger();
+        try (ActivityScenario<GoutouJunshiActivity> scenario = ActivityScenario.launch(GoutouJunshiActivity.class)) {
+            scenario.onActivity(activity -> {
+                Button button = new Button(activity); button.setText("HS 服务输入验证");
+                button.setOnClickListener(view -> clicks.incrementAndGet());
+                button.setFocusableInTouchMode(true);
+                button.setOnKeyListener((view, code, event) -> {
+                    if (code == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN) keys.incrementAndGet();
+                    return true;
+                });
+                activity.setContentView(button); target.set(button);
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            int[] point = center(scenario, target.get());
+            HsClient hs = new HsClient(BotConfig.load(context).hsPort);
+            hs.tap(point[0], point[1]);
+            await(() -> clicks.get() == 1, "关闭蓝牙后 HS 点击未到达本机界面");
+            hs.down(point[0], point[1]); SystemClock.sleep(80); hs.up(point[0], point[1]);
+            await(() -> clicks.get() == 2, "HS 按下和释放未到达本机界面");
+            scenario.onActivity(activity -> target.get().requestFocus());
+            hs.keyCode(KeyEvent.KEYCODE_ENTER);
+            await(() -> keys.get() == 1, "HS 键盘事件未到达本机界面");
         }
     }
     @Test public void actualChatEndpointProducesValidatedStrategistResultWithoutSendingMessage() throws Exception {

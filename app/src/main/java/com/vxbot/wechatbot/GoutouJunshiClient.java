@@ -230,7 +230,16 @@ public final class GoutouJunshiClient {
                 out.write(payload.toString().getBytes(StandardCharsets.UTF_8));
             }
             int status = connection.getResponseCode();
-            if (status < 200 || status >= 300) throw new IllegalStateException("狗头军师接口 HTTP " + status);
+            if (status < 200 || status >= 300) {
+                String detail = "";
+                try {
+                    JSONObject error = new JSONObject(readAll(connection.getErrorStream())).optJSONObject("error");
+                    if (error != null) detail = error.optString("message");
+                } catch (Exception ignored) { }
+                if (config.apiKey != null && !config.apiKey.isEmpty()) detail = detail.replace(config.apiKey, "[redacted]");
+                if (detail.length() > 300) detail = detail.substring(0, 300);
+                throw new IllegalStateException("狗头军师接口 HTTP " + status + (detail.isEmpty() ? "" : ": " + detail));
+            }
             JSONObject result = parseObject(parseContent(readAll(connection.getInputStream())));
             if (result == null) throw new IllegalStateException("狗头军师模型没有返回有效 JSON");
             return result;
